@@ -130,6 +130,16 @@ docker compose up -d
 > linked device is reading your messages. Keeping the bot "invisible" ensures your
 > personal WhatsApp message notifications keep arriving on your phone while the bot
 > still sends Jellyfin notifications normally.
+>
+> `markOnlineOnConnect` only applies the instant the socket opens, so the offline
+> presence is also re-sent after every message and every 5 minutes: sending from a
+> linked device can make WhatsApp consider it active again. Note that WhatsApp always
+> lists a permanently connected linked device as "Active" under Linked Devices - that
+> reflects the open connection, not the presence the bot advertises.
+>
+> One caveat: WhatsApp silently ignores presence updates when the paired session has no
+> push name stored. If your phone notifications disappear, check the logs for
+> `Offline presence not sent` and re-pair the device if it shows up.
 
 #### Discord Setup
 - In your Discord server: Server Settings > Integrations > Webhooks > New Webhook

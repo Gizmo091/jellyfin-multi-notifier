@@ -14,6 +14,9 @@ import { logger } from '../logger/index.js'
 
 const SESSION_PATH = path.join(process.cwd(), 'data', 'whatsapp-session')
 
+// How often the "offline" presence is re-asserted while connected.
+const PRESENCE_REFRESH_INTERVAL_MS = 5 * 60 * 1000
+
 export interface WhatsAppStatus {
   connected: boolean
   phoneNumber?: string
@@ -52,6 +55,7 @@ class WhatsAppClient extends EventEmitter {
   private slowReconnectIndex = 0 // Index for slow reconnect intervals
   private readonly slowReconnectIntervals = [5, 10, 20, 30] // Minutes between slow reconnect attempts
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null // Timer for reconnection
+  private presenceTimer: ReturnType<typeof setInterval> | null = null // Timer re-asserting the offline presence
 
   constructor() {
     super()
@@ -87,6 +91,58 @@ class WhatsAppClient extends EventEmitter {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
+    }
+  }
+
+  /**
+   * Tells WhatsApp this linked device is "unavailable" (not actively reading messages).
+   *
+   * markOnlineOnConnect: false only covers the instant the socket opens, and Baileys
+   * skips that presence update entirely when the session has no push name. Whenever
+   * WhatsApp considers this device active it stops pushing message notifications to the
+   * user's phone, so the offline presence is re-asserted after every send and on a timer.
+   */
+  private async assertOfflinePresence(context: string): Promise<void> {
+    if (!this.socket || !this.status.connected) {
+      return
+    }
+
+    // Baileys silently drops presence updates when creds.me.name is empty
+    if (!this.socket.user?.name) {
+      logger.warn(
+        'WhatsApp',
+        `Offline presence not sent (${context}): session has no push name. Phone notifications may stay suppressed until WhatsApp is re-paired.`
+      )
+      return
+    }
+
+    try {
+      await this.socket.sendPresenceUpdate('unavailable')
+      logger.debug('WhatsApp', `Offline presence asserted (${context})`)
+    } catch (error) {
+      logger.warn('WhatsApp', `Failed to assert offline presence (${context})`, {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /**
+   * Starts re-asserting the offline presence at a regular interval.
+   */
+  private startPresenceRefresh(): void {
+    this.stopPresenceRefresh()
+    this.presenceTimer = setInterval(() => {
+      void this.assertOfflinePresence('periodic refresh')
+    }, PRESENCE_REFRESH_INTERVAL_MS)
+  }
+
+  /**
+   * Stops the offline presence refresh timer.
+   */
+  private stopPresenceRefresh(): void {
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer)
+      this.presenceTimer = null
     }
   }
 
@@ -191,6 +247,7 @@ class WhatsAppClient extends EventEmitter {
         if (connection === 'close') {
           this.status.connected = false
           this.isConnecting = false
+          this.stopPresenceRefresh()
           const error = lastDisconnect?.error as Boom
           const statusCode = error?.output?.statusCode
           const reason = DisconnectReason[statusCode] || `Unknown (${statusCode})`
@@ -261,6 +318,10 @@ class WhatsAppClient extends EventEmitter {
           this.pairingCodeRequested = false
           logger.info('WhatsApp', `Connected successfully as ${this.status.phoneNumber}`, { phoneNumber: this.status.phoneNumber })
           this.emit('connected', { phoneNumber: this.status.phoneNumber })
+
+          // Never appear active: WhatsApp suppresses the phone's own notifications otherwise
+          void this.assertOfflinePresence('connection opened')
+          this.startPresenceRefresh()
         }
       })
 
@@ -309,6 +370,7 @@ class WhatsAppClient extends EventEmitter {
    */
   async disconnect(): Promise<void> {
     this.cancelReconnectTimer()
+    this.stopPresenceRefresh()
     if (this.socket) {
       this.socket.end(undefined)
       this.socket = null
@@ -369,6 +431,9 @@ class WhatsAppClient extends EventEmitter {
       const result = await this.socket.sendMessage(targetJid, { text })
       logger.info('WhatsApp', `Message sent to ${targetJid}`, { jid: targetJid, preview: text.substring(0, 50), messageId: result?.key?.id })
       this.emit('message-sent', { jid: targetJid, text, messageId: result?.key?.id })
+
+      // Sending can flip the device back to "active" on WhatsApp's side
+      await this.assertOfflinePresence('after text message')
       return true
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -434,6 +499,9 @@ class WhatsAppClient extends EventEmitter {
 
       logger.info('WhatsApp', `Image sent to ${targetJid}`, { jid: targetJid, hasCaption: !!caption, messageId: result?.key?.id })
       this.emit('message-sent', { jid: targetJid, type: 'image', caption, messageId: result?.key?.id })
+
+      // Sending can flip the device back to "active" on WhatsApp's side
+      await this.assertOfflinePresence('after image message')
       return true
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
