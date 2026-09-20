@@ -95,6 +95,34 @@ class WhatsAppClient extends EventEmitter {
   }
 
   /**
+   * Closes the current socket and detaches the listeners attached to it.
+   *
+   * Reconnecting without this leaves the previous websocket open: WhatsApp then holds
+   * several live sessions for the same linked device, which is enough for it to treat
+   * the device as permanently active and to stop pushing notifications to the phone.
+   * Orphaned sockets also keep reacting to their own close event and schedule further
+   * reconnections, so the sessions pile up over time.
+   */
+  private teardownSocket(): void {
+    const socket = this.socket
+    if (!socket) {
+      return
+    }
+
+    this.socket = null
+    this.status.connected = false
+    try {
+      socket.ev.removeAllListeners('connection.update')
+      socket.ev.removeAllListeners('creds.update')
+      socket.end(undefined)
+    } catch (error) {
+      logger.debug('WhatsApp', 'Previous socket was already closed', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /**
    * Tells WhatsApp this linked device is "unavailable" (not actively reading messages).
    *
    * markOnlineOnConnect: false only covers the instant the socket opens, and Baileys
@@ -171,6 +199,9 @@ class WhatsAppClient extends EventEmitter {
     this.status.error = undefined
 
     try {
+      // Never leave a previous session open, it would keep the device "active"
+      this.teardownSocket()
+
       const { state, saveCreds } = await useMultiFileAuthState(SESSION_PATH)
       const { version } = await fetchLatestBaileysVersion()
 
@@ -372,8 +403,7 @@ class WhatsAppClient extends EventEmitter {
     this.cancelReconnectTimer()
     this.stopPresenceRefresh()
     if (this.socket) {
-      this.socket.end(undefined)
-      this.socket = null
+      this.teardownSocket()
       this.status.connected = false
       this.status.isReconnecting = false
       this.pendingPhoneNumber = null
