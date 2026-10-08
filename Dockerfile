@@ -23,6 +23,9 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 
+# Fonts needed by sharp to render text (e.g. "+N" badges on cover images)
+RUN apk add --no-cache fontconfig ttf-dejavu
+
 # Create non-root user
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 appuser

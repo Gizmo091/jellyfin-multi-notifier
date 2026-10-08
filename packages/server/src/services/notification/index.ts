@@ -5,7 +5,7 @@ import { retryService } from '../retry/index.js'
 import { statusService } from '../status/index.js'
 import { settingsService } from '../settings/index.js'
 import { messageFormatter } from '../message-formatter/index.js'
-import { coverService } from '../cover/index.js'
+import { coverService, CoverEntry } from '../cover/index.js'
 import { notifiedMediaService } from '../notified-media/index.js'
 import { logger } from '../logger/index.js'
 import { getSender } from '../senders/index.js'
@@ -130,20 +130,21 @@ class NotificationService {
       let imageUrl: string | undefined
 
       if (type === 'movies' || type === 'series') {
-        // Fetch covers with the channel's language for better search results and localized posters
-        const itemsWithCovers = await coverService.enhanceWithCovers(items, language)
-        const coverUrls = itemsWithCovers.map((i) => i.coverUrl).filter((url): url is string => !!url)
+        // One cover per series: episodes of the same series share a single image with a "+N" badge
+        const groups = this.groupForCovers(items)
 
-        if (coverUrls.length >= 2) {
-          const composite = await coverService.createCompositeImage(coverUrls)
+        // Fetch covers with the channel's language for better search results and localized posters
+        const representativesWithCovers = await coverService.enhanceWithCovers(groups.map((g) => g.item), language)
+        const covers: CoverEntry[] = representativesWithCovers
+          .map((item, i) => ({ url: item.coverUrl, count: groups[i].count }))
+          .filter((c): c is CoverEntry => !!c.url)
+
+        if (covers.length > 0) {
+          imageUrl = covers[0].url // Also used as fallback URL for queue storage
+          const composite = await coverService.createCompositeImage(covers)
           if (composite) {
             imageBuffer = composite
-            imageUrl = coverUrls[0] // Fallback URL for queue storage
-          } else {
-            imageUrl = coverUrls[0]
           }
-        } else if (coverUrls.length === 1) {
-          imageUrl = coverUrls[0]
         }
       }
 
@@ -190,6 +191,27 @@ class NotificationService {
     }
 
     return anySuccess
+  }
+
+  /**
+   * Group items sharing the same cover: episodes are grouped by series,
+   * other items stay on their own. Keeps the order of first appearance.
+   */
+  private groupForCovers(items: MediaEvent[]): Array<{ item: MediaEvent; count: number }> {
+    const groups = new Map<string, { item: MediaEvent; count: number }>()
+    for (const item of items) {
+      const seriesName = item.type === 'episode'
+        ? item.seriesName ?? item.title.match(/^(.+?)\s+S\d+E\d+/)?.[1].trim()
+        : undefined
+      const key = seriesName ? `series:${seriesName}` : `item:${item.id}`
+      const group = groups.get(key)
+      if (group) {
+        group.count++
+      } else {
+        groups.set(key, { item, count: 1 })
+      }
+    }
+    return [...groups.values()]
   }
 
   /**

@@ -51,6 +51,12 @@ const TMDB_LANGUAGE_MAP: Record<SupportedLanguage, string> = {
   pt: 'pt-BR',
 }
 
+export interface CoverEntry {
+  url: string
+  /** Number of notified items sharing this cover (shown as a "+N" badge when > 1) */
+  count: number
+}
+
 interface TMDBSearchResult {
   results: Array<{
     poster_path: string | null
@@ -212,21 +218,44 @@ class CoverService {
   }
 
   /**
-   * Create a composite patchwork image from multiple cover URLs.
-   * Returns a JPEG Buffer, or null if fewer than 2 URLs or all fetches fail.
+   * Build a discreet "+N" badge (semi-transparent pill) to overlay on a cover cell.
    */
-  async createCompositeImage(coverUrls: string[]): Promise<Buffer | null> {
-    const CELL_WIDTH = 300
-    const CELL_HEIGHT = 450
+  private createCountBadge(count: number, cellWidth: number): Buffer {
+    const fontSize = Math.round(cellWidth * 0.08)
+    const label = `+${count}`
+    const height = Math.round(fontSize * 1.5)
+    const width = Math.round(fontSize * (0.7 + label.length * 0.62))
+    const margin = Math.round(fontSize * 0.4)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width + margin}" height="${height + margin}">
+  <rect x="0" y="0" width="${width}" height="${height}" rx="${height / 2}" fill="black" fill-opacity="0.55"/>
+  <text x="${width / 2}" y="${Math.round(height / 2 + fontSize * 0.36)}" font-family="DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="bold" fill="white" fill-opacity="0.9" text-anchor="middle">${label}</text>
+</svg>`
+    return Buffer.from(svg)
+  }
 
-    if (coverUrls.length < 2) return null
+  /**
+   * Create a cover image from one or more covers.
+   * Each cover can carry a count (e.g. number of episodes of the same series),
+   * rendered as a "+N" badge when greater than 1.
+   * Several covers are arranged as a patchwork; a single cover is only rendered
+   * when it needs a badge (otherwise the plain URL is enough).
+   * Returns a JPEG Buffer, or null if nothing to render or all fetches fail.
+   */
+  async createCompositeImage(covers: CoverEntry[]): Promise<Buffer | null> {
+    if (covers.length === 0) return null
+    if (covers.length === 1 && covers[0].count < 2) return null
 
-    const count = coverUrls.length
+    // A lone cover is rendered bigger so it isn't worse than the original poster
+    const single = covers.length === 1
+    const CELL_WIDTH = single ? 500 : 300
+    const CELL_HEIGHT = single ? 750 : 450
+
+    const count = covers.length
     const layout = this.getLayout(count)
 
     // Fetch images with concurrency limit to avoid network/memory saturation
-    const fetchTasks = coverUrls.map((url, index) => async () => {
-      const response = await fetch(url)
+    const fetchTasks = covers.map((cover, index) => async () => {
+      const response = await fetch(cover.url)
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const arrayBuffer = await response.arrayBuffer()
 
@@ -235,10 +264,15 @@ class CoverService {
       const width = CELL_WIDTH
       const height = isTallImage ? CELL_HEIGHT * 2 : CELL_HEIGHT
 
+      let cell = sharp(Buffer.from(arrayBuffer)).resize(width, height, { fit: 'cover' })
+      if (cover.count > 1) {
+        cell = sharp(await cell.toBuffer()).composite([
+          { input: this.createCountBadge(cover.count, CELL_WIDTH), gravity: 'southeast' },
+        ])
+      }
+
       return {
-        buffer: await sharp(Buffer.from(arrayBuffer))
-          .resize(width, height, { fit: 'cover' })
-          .toBuffer(),
+        buffer: await cell.toBuffer(),
         isTall: isTallImage,
       }
     })
@@ -249,7 +283,9 @@ class CoverService {
       .filter((r): r is PromiseFulfilledResult<{ buffer: Buffer; isTall: boolean }> => r.status === 'fulfilled')
       .map((r) => r.value)
 
-    if (images.length < 2) return null
+    if (images.length === 0) return null
+    // Patchwork lost all but one plain cover: the URL fallback does the job
+    if (images.length === 1 && !single) return null
 
     // Recalculate layout if we lost images due to fetch failures
     const actualCount = images.length

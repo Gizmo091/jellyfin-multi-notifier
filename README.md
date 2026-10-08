@@ -10,7 +10,7 @@ Autonomous service that monitors a Jellyfin media server and automatically notif
 - Receive and process Jellyfin webhook events (additions/deletions)
 - **Multi-platform notifications**: WhatsApp, Discord, and Telegram
 - Intelligent notification aggregation (films and series separately)
-- Cover images from TMDB with Jellyfin fallback (with composite patchwork for multiple items)
+- Cover images from TMDB with Jellyfin fallback (with composite patchwork for multiple items; episodes of the same series share a single cover with a "+N" badge)
 - Direct links to content via redirect service
 - Multi-language support (English, French, Spanish, German, Italian, Portuguese)
 
