@@ -11,6 +11,7 @@ import fs from 'fs'
 import { EventEmitter } from 'events'
 import QRCode from 'qrcode'
 import { logger } from '../logger/index.js'
+import { jellyfinService } from '../jellyfin/index.js'
 
 const SESSION_PATH = path.join(process.cwd(), 'data', 'whatsapp-session')
 
@@ -507,7 +508,8 @@ class WhatsAppClient extends EventEmitter {
         buffer = imageSource
       } else {
         // Fetch image from URL
-        const response = await fetch(imageSource)
+        const { url, headers } = jellyfinService.client.authorizeUrl(imageSource)
+        const response = await fetch(url, { headers })
         if (!response.ok) {
           throw new Error(`Failed to fetch image: HTTP ${response.status}`)
         }

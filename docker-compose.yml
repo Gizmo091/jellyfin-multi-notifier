@@ -35,6 +35,8 @@ services:
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
       - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
       - TMDB_API_KEY=${TMDB_API_KEY}
+      - EXCLUDED_PATH_PATTERNS=${EXCLUDED_PATH_PATTERNS:-Daily Picks}
+      - EXCLUDE_ON_UNKNOWN_PATH=${EXCLUDE_ON_UNKNOWN_PATH:-false}
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
       interval: 30s

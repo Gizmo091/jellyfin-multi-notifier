@@ -10,6 +10,7 @@ import {
   type SupportedLanguage,
   type ChannelType,
   type NotificationChannel,
+  type ExclusionSettings,
 } from '../api/client'
 
 const loading = ref(true)
@@ -413,9 +414,46 @@ const flatGroupOptions = computed(() => {
 })
 
 
+// Path exclusion state
+const exclusions = ref<ExclusionSettings | null>(null)
+const exclusionPatternsInput = ref('')
+const savingExclusions = ref(false)
+const exclusionsMessage = ref<string | null>(null)
+
+async function loadExclusions() {
+  const response = await apiClient.getExclusions()
+  if (response.success) {
+    exclusions.value = response.data
+    exclusionPatternsInput.value = response.data.patterns.join(', ')
+  }
+}
+
+async function saveExclusions(reset = false) {
+  savingExclusions.value = true
+  exclusionsMessage.value = null
+  try {
+    const response = await apiClient.updateExclusions(reset
+      ? { patterns: null, excludeOnUnknownPath: null }
+      : {
+          patterns: exclusionPatternsInput.value.split(',').map(p => p.trim()).filter(Boolean),
+          excludeOnUnknownPath: exclusions.value?.excludeOnUnknownPath ?? false,
+        })
+    if (response.success) {
+      exclusions.value = response.data
+      exclusionPatternsInput.value = response.data.patterns.join(', ')
+      exclusionsMessage.value = reset ? 'Reset to environment values' : 'Saved'
+    } else {
+      exclusionsMessage.value = response.error
+    }
+  } finally {
+    savingExclusions.value = false
+  }
+}
+
 onMounted(() => {
   loadConfig()
   loadWhatsAppStatus()
+  loadExclusions()
 })
 </script>
 
@@ -969,6 +1007,51 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- Path Exclusions -->
+      <div v-if="exclusions" class="bg-white rounded-lg shadow p-6">
+        <h3 class="text-lg font-semibold mb-2">Excluded Paths</h3>
+        <p class="text-sm text-gray-600 mb-4">
+          Items whose path (or library name) contains one of these patterns are never notified,
+          e.g. the "Daily Picks" virtual library recreated every night. Comma-separated, case-insensitive.
+        </p>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-600 mb-1">
+              Patterns
+              <span class="text-xs text-gray-400">({{ exclusions.source.patterns === 'env' ? 'from EXCLUDED_PATH_PATTERNS' : 'overridden here' }})</span>
+            </label>
+            <input
+              v-model="exclusionPatternsInput"
+              type="text"
+              placeholder="Daily Picks, /Trailers/"
+              class="w-full px-3 py-2 border rounded font-mono text-sm"
+            />
+          </div>
+          <label class="flex items-center text-sm text-gray-700">
+            <input v-model="exclusions.excludeOnUnknownPath" type="checkbox" class="mr-2" />
+            Also skip items whose path cannot be determined (Jellyfin API unavailable)
+          </label>
+          <div class="flex items-center gap-3">
+            <button
+              class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+              :disabled="savingExclusions"
+              @click="saveExclusions()"
+            >
+              Save
+            </button>
+            <button
+              v-if="exclusions.source.patterns === 'settings' || exclusions.source.excludeOnUnknownPath === 'settings'"
+              class="px-4 py-2 border rounded hover:bg-gray-50 disabled:opacity-50"
+              :disabled="savingExclusions"
+              @click="saveExclusions(true)"
+            >
+              Reset to environment
+            </button>
+            <span v-if="exclusionsMessage" class="text-sm text-gray-600">{{ exclusionsMessage }}</span>
+          </div>
+        </div>
+      </div>
+
       <!-- Alert Channels -->
       <div class="bg-white rounded-lg shadow p-6">
         <div class="flex items-center justify-between mb-4">
@@ -1074,6 +1157,14 @@ onMounted(() => {
               <tr>
                 <td class="px-4 py-2 font-mono text-xs">PUBLIC_URL</td>
                 <td class="px-4 py-2 text-gray-600">Public URL for redirect links</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-xs">EXCLUDED_PATH_PATTERNS</td>
+                <td class="px-4 py-2 text-gray-600">Comma-separated path patterns never notified (default: Daily Picks)</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-2 font-mono text-xs">EXCLUDE_ON_UNKNOWN_PATH</td>
+                <td class="px-4 py-2 text-gray-600">Skip items whose path cannot be determined (default: false)</td>
               </tr>
               <tr class="bg-gray-50">
                 <td class="px-4 py-2 font-mono text-xs" colspan="2">

@@ -6,6 +6,7 @@ import { aggregationService } from '../services/aggregation/index.js'
 import { messageFormatter } from '../services/message-formatter/index.js'
 import { notificationService } from '../services/notification/index.js'
 import { getSender } from '../services/senders/index.js'
+import { exclusionService, type ExclusionSettings } from '../services/exclusion/index.js'
 import type { ApiResponse, MediaEvent, NotificationChannel, ChannelType, SupportedLanguage } from '../types/index.js'
 
 interface ConfigStatus {
@@ -736,6 +737,37 @@ export async function configRoutes(fastify: FastifyInstance): Promise<void> {
         success: true,
         data: result,
       }
+    }
+  )
+
+  /**
+   * GET /api/config/exclusions
+   * Path patterns of the items that are never notified (e.g. "Daily Picks").
+   */
+  fastify.get('/api/config/exclusions', async (): Promise<ApiResponse<ExclusionSettings>> => {
+    return { success: true, data: exclusionService.getSettings() }
+  })
+
+  /**
+   * PUT /api/config/exclusions
+   * Overrides EXCLUDED_PATH_PATTERNS / EXCLUDE_ON_UNKNOWN_PATH. `null` resets a value to the env one.
+   */
+  fastify.put<{ Body: { patterns?: string[] | null; excludeOnUnknownPath?: boolean | null } }>(
+    '/api/config/exclusions',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          properties: {
+            patterns: { type: ['array', 'null'], items: { type: 'string', maxLength: 200 }, maxItems: 50 },
+            excludeOnUnknownPath: { type: ['boolean', 'null'] },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request): Promise<ApiResponse<ExclusionSettings>> => {
+      return { success: true, data: exclusionService.updateSettings(request.body) }
     }
   )
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { apiClient, type WhatsAppStatus, type QueueStatus, type AggregationStatus, type ServiceStatus } from '../api/client'
 import QRCode from 'qrcode'
 
@@ -18,6 +18,21 @@ const qrCodeDataUrl = ref<string | null>(null)
 const connectingQR = ref(false)
 
 let refreshInterval: ReturnType<typeof setInterval> | null = null
+
+const jellyfinMethodLabels: Record<string, string> = {
+  'authorization-header': 'Authorization header',
+  'x-emby-token': 'X-Emby-Token (legacy)',
+  'api-key-query': 'api_key query (legacy)',
+}
+
+const jellyfinStateLabel = computed(() => {
+  switch (serviceStatus.value?.jellyfin.state) {
+    case 'ok': return 'Connected'
+    case 'failed': return 'Error'
+    case 'unconfigured': return 'Not configured (JELLYFIN_API_KEY)'
+    default: return 'Not checked yet'
+  }
+})
 
 async function loadData() {
   try {
@@ -176,7 +191,39 @@ onUnmounted(() => {
       </div>
 
       <!-- Status Cards -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        <!-- Jellyfin API Status -->
+        <div class="bg-white rounded-lg shadow p-6">
+          <h3 class="text-lg font-semibold mb-4">Jellyfin API</h3>
+          <div v-if="serviceStatus?.jellyfin" class="space-y-2">
+            <div class="flex items-center">
+              <span
+                class="w-3 h-3 rounded-full mr-2"
+                :class="{
+                  'bg-green-500': serviceStatus.jellyfin.state === 'ok',
+                  'bg-red-500': serviceStatus.jellyfin.state === 'failed',
+                  'bg-gray-400': serviceStatus.jellyfin.state === 'pending' || serviceStatus.jellyfin.state === 'unconfigured',
+                }"
+              ></span>
+              <span
+                :class="{
+                  'text-green-600': serviceStatus.jellyfin.state === 'ok',
+                  'text-red-600': serviceStatus.jellyfin.state === 'failed',
+                  'text-gray-600': serviceStatus.jellyfin.state === 'pending' || serviceStatus.jellyfin.state === 'unconfigured',
+                }"
+              >
+                {{ jellyfinStateLabel }}
+              </span>
+            </div>
+            <div v-if="serviceStatus.jellyfin.method" class="text-sm text-gray-600">
+              Auth: {{ jellyfinMethodLabels[serviceStatus.jellyfin.method] }}
+            </div>
+            <div v-if="serviceStatus.jellyfin.message" class="text-sm text-red-500">
+              {{ serviceStatus.jellyfin.message }}
+            </div>
+          </div>
+        </div>
+
         <!-- WhatsApp Status -->
         <div class="bg-white rounded-lg shadow p-6">
           <h3 class="text-lg font-semibold mb-4">WhatsApp</h3>

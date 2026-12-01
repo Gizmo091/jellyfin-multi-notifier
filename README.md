@@ -12,6 +12,7 @@ Autonomous service that monitors a Jellyfin media server and automatically notif
 - Intelligent notification aggregation (films and series separately)
 - Cover images from TMDB with Jellyfin fallback (with composite patchwork for multiple items; episodes of the same series share a single cover with a "+N" badge)
 - Direct links to content via redirect service
+- **Path exclusion**: items whose path contains a configurable pattern are never notified (default: `Daily Picks`, the virtual library the Jellyfin "Daily Picks" plugin recreates every night)
 - Multi-language support (English, French, Spanish, German, Italian, Portuguese)
 
 ### Reliability
@@ -26,6 +27,7 @@ Autonomous service that monitors a Jellyfin media server and automatically notif
 - Multi-channel admin alerts (Email, Telegram, Discord for connection status)
 - Admin web UI for configuration
 - Config validation at startup (URL validation, port range, warnings for weak secrets)
+- Jellyfin API status on the dashboard (authentication method in use, invalid key / unreachable server)
 
 ## Quick Start
 
@@ -60,6 +62,9 @@ npm run dev -w packages/server
 # Terminal 2: Start admin UI with hot-reload (optional)
 npm run dev -w packages/admin
 # API at http://localhost:3000, Admin at http://localhost:5173
+
+# Unit tests (node:test via tsx)
+npm test
 ```
 
 ### Production (Docker)
@@ -169,14 +174,49 @@ docker compose up -d
 | `AGGREGATION_WINDOW_SERIES_MINUTES` | Aggregation window for series added | No |
 | `AGGREGATION_WINDOW_MOVIES_REMOVED_MINUTES` | Aggregation window for movies removed | No |
 | `AGGREGATION_WINDOW_SERIES_REMOVED_MINUTES` | Aggregation window for series removed | No |
+| `EXCLUDED_PATH_PATTERNS` | Comma-separated patterns; items whose path or library name contains one of them (case-insensitive) are never notified (default: `Daily Picks`; to disable, clear the patterns in the admin UI) | No |
+| `EXCLUDE_ON_UNKNOWN_PATH` | Also skip items whose path cannot be determined, e.g. Jellyfin API unreachable (default: `false`) | No |
 
 ### Jellyfin API Key
 
 The `JELLYFIN_API_KEY` is **strongly recommended**. It is used to:
 - **Fix season numbers**: The Jellyfin webhook plugin has a [known bug](https://github.com/jellyfin/jellyfin-plugin-webhook/issues/129) where `{{SeasonNumber}}` always resolves to 0. With the API key, the service fetches the correct season number directly from the Jellyfin API.
 - **Detect quality upgrades**: Skip duplicate notifications when media is upgraded (e.g., 720p → 1080p).
+- **Exclude items by path**: resolve the item path (and library) to apply `EXCLUDED_PATH_PATTERNS`.
+- **Covers**: retrieve the image tags when the webhook payload doesn't carry them.
 
 To create an API key: Jellyfin Dashboard > API Keys > New.
+
+**Authentication auto-detection.** Recent Jellyfin servers can disable legacy authorization
+(`EnableLegacyAuthorization=false`), which rejects the `X-Emby-Token` / `X-MediaBrowser-Token`
+headers and the `api_key` query parameter, while older servers (10.8 / 10.9 / 10.10) rely on them.
+Since the server can be upgraded at any time, every Jellyfin call tries, in order:
+
+1. `Authorization: MediaBrowser Client="jellyfin-notifier", Device="notifier", DeviceId="jellyfin-notifier", Version="…", Token="…"`
+2. `X-Emby-Token: …`
+3. `?api_key=…`
+
+and stops at the first response that is not a 401/403 (a single request on a modern server).
+The method in use is logged when it changes (the key is never logged) and shown on the dashboard.
+If every method is rejected, a single error log reports the key as invalid or revoked; DNS and
+network failures are reported separately.
+
+### Excluding items by path (Daily Picks)
+
+The "Daily Picks" plugin recreates a virtual library every night (around 00:01) with new item IDs,
+which used to trigger "X new movies/series" notifications. Items are now matched against
+`EXCLUDED_PATH_PATTERNS` (default `Daily Picks`) **before** being added to an aggregation window.
+The path is taken from the webhook payload (`Path` / `ItemPath`) when present, otherwise from the
+Jellyfin API; episodes without a path are matched on their season/series path. The library name
+(`LibraryName` in the payload, or resolved from the library locations) is matched too.
+
+- Skipped items are logged at debug level, with a single summary line per burst.
+- When an added item is excluded, its later `ItemRemoved` is skipped as well (the item no longer
+  exists in Jellyfin at that point, so its path can't be looked up).
+- If the path can't be determined, the item is notified (with a warning) unless
+  `EXCLUDE_ON_UNKNOWN_PATH=true`.
+- Patterns can also be edited from the admin UI (Configuration > Excluded Paths), which overrides
+  the environment values until reset.
 
 ### Jellyfin Webhook Setup
 
@@ -239,7 +279,9 @@ The `data/` directory contains:
 | `/api/config/notification-channels/:id` | DELETE | Remove a notification channel |
 | `/api/config/notification-channels/:id/toggle` | POST | Enable/disable a channel |
 | `/api/config/notification-channels/:id/test` | POST | Test a notification channel |
-| `/api/status` | GET | Service status with uptime and activity |
+| `/api/config/exclusions` | GET | Path exclusion patterns |
+| `/api/config/exclusions` | PUT | Override exclusion patterns (`null` resets to env) |
+| `/api/status` | GET | Service status with uptime, activity and Jellyfin API status |
 | `/r/:id` | GET | Redirect to Jellyfin content |
 | `/health` | GET | Health check |
 

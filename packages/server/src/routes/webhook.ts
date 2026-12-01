@@ -6,6 +6,7 @@ import { mediaStore } from '../services/media-store.js'
 import { aggregationService } from '../services/aggregation/index.js'
 import { jellyfinService } from '../services/jellyfin/index.js'
 import { notifiedMediaService } from '../services/notified-media/index.js'
+import { exclusionService } from '../services/exclusion/index.js'
 import { logger } from '../services/logger/index.js'
 import type { ApiResponse, JellyfinWebhookPayload, MediaEvent } from '../types/index.js'
 
@@ -39,6 +40,42 @@ function validateWebhookSecret(headerValue: string | string[] | undefined): bool
   }
 
   return timingSafeEqual(expected, received)
+}
+
+/**
+ * Applies the path exclusion filter (e.g. "Daily Picks" virtual library).
+ * Runs before the aggregation window and the notified_media check.
+ */
+function isExcluded(event: MediaEvent): boolean {
+  const location = event.location
+  const match = exclusionService.match([location?.path, location?.libraryName, ...(location?.ancestors ?? [])])
+    ?? (() => {
+      // Removed items can't be looked up anymore: reuse the decision taken when they were added
+      const remembered = event.eventType === 'removed' ? exclusionService.getRememberedPattern(event.jellyfinId) : null
+      return remembered ? { pattern: remembered, value: 'previously excluded' } : null
+    })()
+
+  if (match) {
+    exclusionService.remember(event.jellyfinId, event.title, match.pattern)
+    exclusionService.recordSkip(event.title, match.pattern, event.eventType)
+    return true
+  }
+
+  if (!location?.path && !location?.libraryName) {
+    const { excludeOnUnknownPath, patterns } = exclusionService.getSettings()
+    if (patterns.length === 0) return false
+    if (excludeOnUnknownPath) {
+      logger.warn('Webhook', `Skipping "${event.title}": path unknown and EXCLUDE_ON_UNKNOWN_PATH=true`, { jellyfinId: event.jellyfinId })
+      return true
+    }
+    // Removed items are gone from Jellyfin: an unknown path is expected for them
+    const log = event.eventType === 'added' ? logger.warn.bind(logger) : logger.debug.bind(logger)
+    log('Webhook', `Path of "${event.title}" unknown (Jellyfin API unavailable?), exclusion filter not applied`, {
+      jellyfinId: event.jellyfinId,
+      eventType: event.eventType,
+    })
+  }
+  return false
 }
 
 export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
@@ -146,6 +183,13 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
       // Extract media event from payload
       const event = await extractMediaEvent(payload)
 
+      if (event && isExcluded(event)) {
+        return {
+          success: true,
+          data: { received: true, timestamp: new Date().toISOString(), event: null },
+        }
+      }
+
       if (event) {
         // Store the event for later reference
         mediaStore.addEvent(event)
@@ -197,6 +241,8 @@ export async function webhookRoutes(fastify: FastifyInstance): Promise<void> {
             title: event.title,
             eventType: event.eventType,
             coverUrl: event.coverUrl,
+            path: event.location?.path,
+            libraryName: event.location?.libraryName,
             storeCount: mediaStore.getEventCount(),
           })
         }

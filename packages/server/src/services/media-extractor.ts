@@ -1,11 +1,13 @@
 import { randomUUID } from 'crypto'
 import { config } from '../config.js'
 import { logger } from './logger/index.js'
+import { jellyfinService } from './jellyfin/index.js'
 import type {
   JellyfinWebhookPayload,
   JellyfinItem,
   MediaEvent,
   MediaType,
+  MediaLocation,
 } from '../types/index.js'
 
 /**
@@ -126,45 +128,54 @@ export function buildCoverUrl(item: JellyfinItem): string | undefined {
 }
 
 /**
- * Fetches item metadata from the Jellyfin API.
- * Used to work around the webhook plugin bug where SeasonNumber is always 0.
- * See: https://github.com/jellyfin/jellyfin-plugin-webhook/issues/129
+ * Returns a usable string from a webhook field (ignores empty values and unsubstituted "{{Templates}}").
  */
-async function fetchJellyfinItem(itemId: string): Promise<JellyfinItem | null> {
-  const apiKey = config.jellyfinApiKey
-  if (!apiKey) {
-    return null
+function payloadString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === '' || trimmed.startsWith('{{')) return undefined
+  return trimmed
+}
+
+/**
+ * Resolves where an item lives, in this order:
+ * 1. a path field of the webhook payload (`Path`, `ItemPath`...),
+ * 2. the `Path` returned by the Jellyfin API,
+ * 3. for episodes/seasons without a path, the paths of their season/series (ancestors).
+ * The library name comes from the payload (`LibraryName`) or from the library locations.
+ */
+async function resolveLocation(
+  payload: JellyfinWebhookPayload,
+  item: JellyfinItem,
+  apiItem: JellyfinItem | null,
+): Promise<MediaLocation> {
+  const payloadPath = payloadString(item.Path) ?? payloadString(item.ItemPath)
+    ?? payloadString(payload.Path) ?? payloadString(payload.ItemPath)
+  let libraryName = payloadString(item.LibraryName) ?? payloadString(payload.LibraryName)
+
+  let path = payloadPath
+  let source: MediaLocation['source'] = payloadPath ? 'payload' : 'unknown'
+  if (!path && apiItem && typeof apiItem.Path === 'string' && apiItem.Path) {
+    path = apiItem.Path
+    source = 'api'
   }
 
-  try {
-    const baseUrl = config.jellyfinUrl.replace(/\/$/, '')
-    // Use /Items?ids=... — the legacy /Items/{itemId} endpoint returns 400
-    // "Error processing request." on some Jellyfin versions even with a valid token.
-    const response = await fetch(`${baseUrl}/Items?ids=${encodeURIComponent(itemId)}`, {
-      method: 'GET',
-      headers: {
-        'X-MediaBrowser-Token': apiKey,
-        'Accept': 'application/json',
-      },
-    })
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      logger.warn('Webhook', `Jellyfin API returned ${response.status} for item ${itemId}`, {
-        body: body.slice(0, 200),
-      })
-      return null
+  let ancestors: string[] = []
+  if (!path && item.Id && apiItem) {
+    // Episode (or other child item) without a path of its own: check its season/series
+    const result = await jellyfinService.getAncestorPaths(item.Id)
+    ancestors = [...result.paths, ...result.names]
+    if (result.paths.length > 0) {
+      path = result.paths[0]
+      source = 'ancestors'
     }
-    const data = await response.json() as { Items?: JellyfinItem[] }
-    const found = data.Items?.[0]
-    if (!found) {
-      logger.warn('Webhook', `Jellyfin API returned no item for ${itemId}`)
-      return null
-    }
-    return found
-  } catch (error) {
-    logger.warn('Webhook', `Failed to fetch item from Jellyfin API: ${error}`)
-    return null
   }
+
+  if (!libraryName && path) {
+    libraryName = await jellyfinService.getLibraryNameForPath(path)
+  }
+
+  return { path, libraryName, ancestors, source }
 }
 
 /**
@@ -206,13 +217,14 @@ export async function extractMediaEvent(payload: JellyfinWebhookPayload): Promis
     logger.warn('Webhook', 'Jellyfin item missing Name field')
   }
 
-  // For episodes, enrich metadata from the Jellyfin API to work around
-  // the webhook plugin bug where {{SeasonNumber}} is always 0
+  // Enrich metadata from the Jellyfin API: path (exclusion), image tags (cover) and, for episodes,
+  // the season number (the webhook plugin bug makes {{SeasonNumber}} always 0).
+  // Removed items no longer exist in Jellyfin, so the lookup is skipped for them.
   let enrichedItem = sanitizeJellyfinItem(Item)
-  if (type === 'episode' && Item.Id) {
-    const apiItem = await fetchJellyfinItem(Item.Id)
-    if (apiItem) {
-      enrichedItem = sanitizeJellyfinItem({ ...Item, ...apiItem })
+  const apiItem = eventType === 'added' && Item.Id ? await jellyfinService.getItem(Item.Id) : null
+  if (apiItem) {
+    enrichedItem = sanitizeJellyfinItem({ ...Item, ...apiItem })
+    if (type === 'episode') {
       if (Item.ParentIndexNumber !== apiItem.ParentIndexNumber) {
         logger.debug('Webhook', `Fixed season number from webhook plugin: ${Item.ParentIndexNumber} -> ${apiItem.ParentIndexNumber}`, {
           itemName: Item.Name,
@@ -223,6 +235,7 @@ export async function extractMediaEvent(payload: JellyfinWebhookPayload): Promis
 
   const title = formatTitle(enrichedItem)
   const coverUrl = buildCoverUrl(enrichedItem)
+  const location = await resolveLocation(payload, Item, apiItem)
 
   // Extract episode-specific metadata for grouping
   const episodeMetadata = type === 'episode' ? {
@@ -241,5 +254,6 @@ export async function extractMediaEvent(payload: JellyfinWebhookPayload): Promis
     eventType,
     timestamp: new Date(),
     ...episodeMetadata,
+    location,
   }
 }

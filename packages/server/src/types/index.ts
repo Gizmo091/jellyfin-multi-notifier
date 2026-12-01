@@ -48,6 +48,18 @@ export interface MediaEvent {
   seriesName?: string
   seasonNumber?: number
   episodeNumber?: number
+  // Where the item lives in Jellyfin (used for path-based exclusion and diagnostics)
+  location?: MediaLocation
+}
+
+export interface MediaLocation {
+  /** File / folder path of the item (or of its season/series for episodes without a path) */
+  path?: string
+  /** Library name, when known (from the webhook payload or resolved via the library locations) */
+  libraryName?: string
+  /** Paths and names of the parent folders (season, series, library folder), when fetched */
+  ancestors: string[]
+  source: 'payload' | 'api' | 'ancestors' | 'unknown'
 }
 
 // WhatsApp Types

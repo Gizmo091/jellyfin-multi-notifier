@@ -3,6 +3,7 @@ import { statusService } from '../services/status/index.js'
 import { whatsappClient } from '../services/whatsapp/index.js'
 import { queueService } from '../services/queue/index.js'
 import { aggregationService } from '../services/aggregation/index.js'
+import { jellyfinService, type JellyfinAuthStatus } from '../services/jellyfin/index.js'
 import type { ApiResponse } from '../types/index.js'
 
 interface ServiceStatus {
@@ -24,6 +25,7 @@ interface ServiceStatus {
     moviesCount: number
     seriesCount: number
   }
+  jellyfin: JellyfinAuthStatus
   lastNotification: {
     timestamp: string
     type: 'movies' | 'series'
@@ -51,6 +53,10 @@ export async function statusRoutes(fastify: FastifyInstance): Promise<void> {
     const waStatus = whatsappClient.getStatus()
     const queueCounts = queueService.getStatusCounts()
     const aggStatus = aggregationService.getStatus()
+    // No Jellyfin call happened yet (no webhook since startup): check now so the dashboard is meaningful
+    if (jellyfinService.getAuthStatus().state === 'pending') {
+      await jellyfinService.client.detect()
+    }
 
     return {
       success: true,
@@ -70,6 +76,7 @@ export async function statusRoutes(fastify: FastifyInstance): Promise<void> {
           moviesCount: aggStatus.movies.count,
           seriesCount: aggStatus.series.count,
         },
+        jellyfin: jellyfinService.getAuthStatus(),
         lastNotification: status.lastNotification
           ? {
               timestamp: status.lastNotification.timestamp.toISOString(),

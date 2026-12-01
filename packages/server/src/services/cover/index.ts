@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import { config } from '../../config.js'
 import { MediaEvent, SupportedLanguage } from '../../types/index.js'
 import { logger } from '../logger/index.js'
+import { jellyfinService } from '../jellyfin/index.js'
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3'
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500'
@@ -255,7 +256,8 @@ class CoverService {
 
     // Fetch images with concurrency limit to avoid network/memory saturation
     const fetchTasks = covers.map((cover, index) => async () => {
-      const response = await fetch(cover.url)
+      const { url, headers } = jellyfinService.client.authorizeUrl(cover.url)
+      const response = await fetch(url, { headers })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const arrayBuffer = await response.arrayBuffer()
 

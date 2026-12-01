@@ -29,6 +29,10 @@ export interface Config {
   tmdbApiKey: string
   jellyfinDeepLinkEnabled: boolean
   whatsappLoginOnStartup: boolean
+  /** Comma-separated, case-insensitive "contains" patterns matched against item paths / library names */
+  excludedPathPatterns: string
+  /** Exclude items whose path cannot be determined (default: false = notify them) */
+  excludeOnUnknownPath: boolean
 }
 
 function getEnv(key: string, defaultValue = ''): string {
@@ -79,6 +83,9 @@ export const config: Config = {
   jellyfinDeepLinkEnabled: getEnvBoolean('JELLYFIN_DEEP_LINK_ENABLED', false),
   // Auto-connect WhatsApp on startup (default: true)
   whatsappLoginOnStartup: getEnvBoolean('WHATSAPP_LOGIN_ON_STARTUP', true),
+  // Items whose path matches one of these patterns are never notified (e.g. "Daily Picks" virtual library)
+  excludedPathPatterns: getEnv('EXCLUDED_PATH_PATTERNS', 'Daily Picks'),
+  excludeOnUnknownPath: getEnvBoolean('EXCLUDE_ON_UNKNOWN_PATH', false),
 }
 
 // Centralized data directory - all services should use this

@@ -213,6 +213,20 @@ export interface LogsResponse {
   total: number
 }
 
+export interface JellyfinAuthStatus {
+  state: 'unconfigured' | 'pending' | 'ok' | 'failed'
+  method: 'authorization-header' | 'x-emby-token' | 'api-key-query' | null
+  reason?: 'invalid_key' | 'dns' | 'network' | 'http_error'
+  message?: string
+  checkedAt?: string
+}
+
+export interface ExclusionSettings {
+  patterns: string[]
+  excludeOnUnknownPath: boolean
+  source: { patterns: 'settings' | 'env'; excludeOnUnknownPath: 'settings' | 'env' }
+}
+
 export interface ServiceStatus {
   uptime: {
     seconds: number
@@ -232,6 +246,7 @@ export interface ServiceStatus {
     moviesCount: number
     seriesCount: number
   }
+  jellyfin: JellyfinAuthStatus
   lastNotification: NotificationRecord | null
   recentNotifications: NotificationRecord[]
 }
@@ -318,6 +333,20 @@ export const apiClient = {
     return request<{ groupId: string }>('/config/whatsapp-group', {
       method: 'POST',
       body: JSON.stringify({ groupId }),
+    })
+  },
+
+  async getExclusions(): Promise<ApiResponse<ExclusionSettings>> {
+    return request<ExclusionSettings>('/config/exclusions')
+  },
+
+  async updateExclusions(update: {
+    patterns?: string[] | null
+    excludeOnUnknownPath?: boolean | null
+  }): Promise<ApiResponse<ExclusionSettings>> {
+    return request<ExclusionSettings>('/config/exclusions', {
+      method: 'PUT',
+      body: JSON.stringify(update),
     })
   },
 
