@@ -354,7 +354,7 @@ Admin dashboard: ${config.publicUrl}`
     const formData = new FormData()
     formData.append('chat_id', config.telegramChatId)
     formData.append('caption', caption)
-    formData.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'qrcode.png')
+    formData.append('photo', new Blob([new Uint8Array(imageBuffer)], { type: 'image/png' }), 'qrcode.png')
 
     const response = await fetch(url, {
       method: 'POST',
@@ -393,7 +393,7 @@ Admin dashboard: ${config.publicUrl}`
     }
 
     formData.append('payload_json', JSON.stringify(payload))
-    formData.append('files[0]', new Blob([imageBuffer], { type: 'image/png' }), 'qrcode.png')
+    formData.append('files[0]', new Blob([new Uint8Array(imageBuffer)], { type: 'image/png' }), 'qrcode.png')
 
     const response = await fetch(config.discordWebhookUrl, {
       method: 'POST',

@@ -33,7 +33,7 @@ Autonomous service that monitors a Jellyfin media server and automatically notif
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22+ (the Docker image ships Node.js 26 LTS)
 - Docker and Docker Compose (for production)
 
 ### Architecture

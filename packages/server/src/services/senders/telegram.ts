@@ -32,7 +32,7 @@ export const telegramSender: ChannelSender = {
         formData.append('parse_mode', 'HTML')
         formData.append(
           'photo',
-          new Blob([imageBuffer], { type: 'image/jpeg' }),
+          new Blob([new Uint8Array(imageBuffer)], { type: 'image/jpeg' }),
           'media.jpg'
         )
 

@@ -1,5 +1,5 @@
 # Build stage
-FROM node:20-alpine AS builder
+FROM node:26.15.1-alpine AS builder
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ COPY packages/admin ./packages/admin
 RUN npm run build
 
 # Production stage
-FROM node:20-alpine AS runner
+FROM node:26.15.1-alpine AS runner
 
 WORKDIR /app
 

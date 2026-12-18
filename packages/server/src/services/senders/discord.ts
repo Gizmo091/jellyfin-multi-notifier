@@ -34,7 +34,7 @@ export const discordSender: ChannelSender = {
         formData.append('payload_json', JSON.stringify(payload))
         formData.append(
           'files[0]',
-          new Blob([imageBuffer], { type: 'image/jpeg' }),
+          new Blob([new Uint8Array(imageBuffer)], { type: 'image/jpeg' }),
           'media.jpg'
         )
 

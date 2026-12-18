@@ -16,7 +16,7 @@
     "test": "npm run test -w packages/server"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "author": "Mathieu",
   "license": "MIT"
